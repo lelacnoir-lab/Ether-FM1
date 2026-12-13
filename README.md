@@ -6,7 +6,7 @@ ETHER combines a Strings section and a melodic Solo section. Layer them or split
 
 ## Installation et prise en main
 
-Télécharge ETHER 1.8 depuis les Releases GitHub. Le paquet cible le FM-1 et son identifiant USB est FM-1_911. Sauvegarde tes sons, conserve ton installateur précédent et branche un seul FM-1 en USB.
+Télécharge ETHER 1.8 depuis la [Release v1.8](https://github.com/lelacnoir-lab/Ether-FM1/releases/tag/v1.8). Le paquet cible le FM-1 et son identifiant USB est FM-1_911. Sauvegarde tes sons, conserve ton installateur précédent et branche un seul FM-1 en USB.
 
 Décompresse le ZIP et ouvre **Installer Ether.html** dans Chrome ou Edge. Vérifie le modèle détecté avant de confirmer l’installation. Le FWSC est aussi fourni séparément.
 

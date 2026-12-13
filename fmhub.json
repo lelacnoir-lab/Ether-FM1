@@ -1,0 +1,9 @@
+{
+  "displayname": "ETHER",
+  "what": "ETHER turns the M-VAVE FM-1 into a string machine inspired by the Waldorf Streichfett. Play sweeping Strings and expressive Solo tones in layers or across a keyboard split, with 14 shared voices, chord mode, and 128 factory presets.",
+  "kinds": [
+    "synth"
+  ],
+  "color": "#F01891",
+  "sounds": "licensed: Clipper synthesized factory sample sets, GPL-3.0-only"
+}
