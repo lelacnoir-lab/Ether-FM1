@@ -2,6 +2,8 @@
 
 **String Machine firmware for the M-VAVE FM-1**
 
+<img src="docs/ether-hub.jpg" alt="Logo ETHER avec une nappe fuchsia sur fond noir" width="360">
+
 ETHER combines a Strings section and a melodic Solo section. Layer them or split the keyboard, with chords on the left and Solo on the right. It offers 14 shared voices, 128 factory presets and 128 user slots.
 
 ## Installation et prise en main

@@ -4,6 +4,7 @@
   "kinds": [
     "synth"
   ],
+  "image": "docs/ether-hub.jpg",
   "color": "#F01891",
   "sounds": "licensed: Clipper Glass and Pad (GPL-3.0-only), recorded Vox and Dist Guitar (CC0), credits in SAMPLE-CREDITS.txt"
 }
