@@ -492,7 +492,14 @@ static track_t trk[NTRK];        /* the instrument: three parts and the drum tra
 static song_t song;
 #if CLIPPER_SYNTH
 /* Clipper 0.6: the layer in MULTI (the two sounds two parts: the layer on its own MIDI channel, its own controls) */
-static inline int layer_multi(void) { return trk[1].p[P_LYMODE] == LY_MULTI; }
+static inline uint32_t layer_mode(void)
+{
+    int32_t mode = trk[1].p[P_LYMODE];
+    if (trk[0].eng_req == ENGI_STRINGS && trk[1].eng_req == ENGI_ETHER_SOLO)
+        return mode == LY_HIGH || mode == LY_SPLIT ? LY_HIGH : LY_LAYER;
+    return mode >= LY_LAYER && mode <= LY_HIGH ? (uint32_t)mode : LY_OFF;
+}
+static inline int layer_multi(void) { return layer_mode() == LY_MULTI; }
 /* the part whose performance controls (bend, mod wheel, pressure, pedal: part_ctl) a track follows: the instrument's,
  * the layer's own in MULTI */
 static inline uint32_t ctl_part(const track_t *t) { return layer_multi() ? (uint32_t)(t - trk) % NPART : 0u; }
@@ -538,8 +545,12 @@ static int is_drum(const track_t *t) { return t == TDRUM; }
 static int trk_silent(const track_t *t)
 {
     uint32_t i = (uint32_t)(t - trk);
-    if (CLIPPER_SYNTH && i)      /* Clipper: only the instrument (track 1) sounds, and its layer (track 2) when on */
-        return i != 1u || trk[1].p[P_LYMODE] < LY_LAYER || trk[1].p[P_LYMODE] > LY_HIGH;
+#if CLIPPER_SYNTH
+    if (i)
+        return i != 1u || layer_mode() == LY_OFF;
+#else
+    (void)i;
+#endif
     return t->p[P_MUTE] || (song.solo && !((song.solo >> i) & 1u));
 }
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")   /* slot store before the index update */

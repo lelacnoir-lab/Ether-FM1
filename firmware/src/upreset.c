@@ -21,6 +21,7 @@
 #define UP_PMAX 72u                              /* room for P_COUNT to grow */
 #define UP_USED 0xA5u
 #define UP_VER 1u
+#define UP_ETHER_FULL_VER 2u
 #define UP_BANK_MAGIC 0x31425055u                /* "UPB1" */
 typedef struct {
     uint8_t used, ver, engine, np;               /* UP_USED, UP_VER, engine, P_COUNT when stored */
@@ -215,12 +216,92 @@ static const uint8_t up_solo_ids[] = {
 typedef struct {
     char name[12];
     uint8_t engine, has_solo;
-    int8_t value[NELEM(up_compact_ids)];
-    int8_t solo[NELEM(up_solo_ids)];
+    union {
+        struct {
+            int8_t value[NELEM(up_compact_ids)];
+            int8_t solo[NELEM(up_solo_ids)];
+        };
+        uint8_t full[NELEM(up_compact_ids) + NELEM(up_solo_ids)];
+    };
 } up_compact_t;
 _Static_assert(sizeof(up_compact_t) == UP_COMPACT_BYTES, "compact sound slots");
 _Static_assert(UP_LEGACY_SLOTS + 2u * UP_COMPACT_COUNT == UP_SLOTS, "128 user slots");
 static up_compact_t up_compact[2][UP_COMPACT_COUNT] __attribute__((section(".pool")));
+/* Full ETHER snapshots use the existing record sizes and A/B flash sectors.
+ * Old slots keep their original decoder. A versioned slot is rewritten only
+ * when the player explicitly saves to that slot. */
+#define UP_COMPACT_FULL_ENGINE 0xFEu
+static const uint8_t up_sound_strings[] = {
+    P_E0,P_E1,P_E2,P_E3,P_E4,P_E5,P_E6,P_E7, P_ATK,P_DEC,P_SUS,P_REL,
+    P_PAN,P_LEVEL,P_IA,P_IB,P_IC,P_ITYPE,P_IMIX,P_DLY,P_CHOR,P_REV,
+    P_VINT,P_SPREAD,P_ROOT,P_SCALE,P_CHORD,P_AHOLD,
+};
+static const uint8_t up_sound_solo[] = {
+    P_E0,P_E1,P_E2,P_E3,P_E4,P_ATK,P_DEC,P_SUS,P_REL,P_LEVEL,P_PAN,
+    P_LYMODE,P_LYSPLIT,P_LYOCT,P_VOICE,P_GLIDE,P_LD_AMP,P_REV,P_CHOR,P_DLY,
+};
+static const uint8_t up_sound_fx[] = {
+    G_CRATE,G_CDEPTH,G_RTYPE,G_RSIZE,G_RDAMP,G_DMODE,G_DFDBK,G_DMIX,
+};
+typedef struct {
+    int8_t strings[NELEM(up_sound_strings)];
+    uint8_t solo[NELEM(up_sound_solo)];
+    int8_t fx[NELEM(up_sound_fx)];
+    int8_t strings_eq[NELEM(ether_eq_gain)], solo_eq[NELEM(ether_solo_eq_gain)];
+    uint8_t flags, send, delay_lo, delay_hi;
+} up_sound_t;
+_Static_assert(sizeof(up_sound_t) <= sizeof(((up_compact_t *)0)->full), "full sound fits compact slots");
+_Static_assert(sizeof(up_sound_t) <= sizeof(((up_rec_t *)0)->p), "full sound fits legacy slots");
+
+static void up_sound_capture(up_sound_t *sound)
+{
+    uint32_t i;
+    fm1_irq_off();
+    for (i = 0; i < NELEM(up_sound_strings); i++)
+        sound->strings[i] = (int8_t)trk[0].p[up_sound_strings[i]];
+    for (i = 0; i < NELEM(up_sound_solo); i++)
+        sound->solo[i] = (uint8_t)trk[1].p[up_sound_solo[i]];
+    for (i = 0; i < NELEM(up_sound_fx); i++)
+        sound->fx[i] = (int8_t)song.g[up_sound_fx[i]];
+    for (i = 0; i < NELEM(ether_eq_gain); i++)
+        sound->strings_eq[i] = (int8_t)ether_eq_gain[i];
+    for (i = 0; i < NELEM(ether_solo_eq_gain); i++)
+        sound->solo_eq[i] = (int8_t)ether_solo_eq_gain[i];
+    sound->flags = (ether_eq_enabled ? 1u : 0u) | (ether_solo_eq_enabled ? 2u : 0u) |
+        (trk[1].eng_req == ENGI_ETHER_SOLO ? 4u : 0u);
+    sound->send = (uint8_t)ether_fx_send;
+    sound->delay_lo = (uint8_t)ether_delay_ms;
+    sound->delay_hi = (uint8_t)((uint16_t)ether_delay_ms >> 8);
+    fm1_irq_on();
+}
+
+/* The caller holds the audio interrupt while applying a complete sound. */
+static void up_sound_restore(const up_sound_t *sound)
+{
+    uint32_t i;
+    for (i = 0; i < NELEM(up_sound_strings); i++)
+        trk[0].p[up_sound_strings[i]] = sound->strings[i];
+    if (sound->flags & 4u) {
+        trk[1].eng_req = ENGI_ETHER_SOLO;
+        for (i = 0; i < NELEM(up_sound_solo); i++) {
+            uint32_t id = up_sound_solo[i];
+            trk[1].p[id] = id == P_E0 ? (int16_t)sound->solo[i] : (int16_t)(int8_t)sound->solo[i];
+        }
+        trk[1].p[P_GLMODE] = trk[1].p[P_VOICE] == V_LEGATO;
+        panic_req |= 2u;
+    }
+    for (i = 0; i < NELEM(up_sound_fx); i++)
+        song.g[up_sound_fx[i]] = sound->fx[i];
+    for (i = 0; i < NELEM(ether_eq_gain); i++)
+        ether_eq_gain[i] = sound->strings_eq[i];
+    for (i = 0; i < NELEM(ether_solo_eq_gain); i++)
+        ether_solo_eq_gain[i] = sound->solo_eq[i];
+    ether_eq_enabled = !!(sound->flags & 1u);
+    ether_solo_eq_enabled = !!(sound->flags & 2u);
+    ether_fx_send = sound->send;
+    ether_delay_ms = (int16_t)(sound->delay_lo | ((uint16_t)sound->delay_hi << 8));
+}
+
 static up_rec_t up_compact_proxy;
 static const up_compact_t *up_proxy_source;
 
@@ -239,8 +320,11 @@ UI_SMALL static up_rec_t *up_rec(uint32_t k)
         up_proxy_source = slot;
         memset(&up_compact_proxy, 0, sizeof up_compact_proxy);
         up_compact_proxy.used = UP_USED;
-        up_compact_proxy.ver = UP_VER;
-        up_compact_proxy.engine = slot->engine;
+        int full = slot->engine == UP_COMPACT_FULL_ENGINE;
+        up_compact_proxy.ver = full ? UP_ETHER_FULL_VER : UP_VER;
+        up_compact_proxy.engine = full ? ENGI_STRINGS : slot->engine;
+        if (full)
+            memcpy(up_compact_proxy.p, slot->full, sizeof(up_sound_t));
         up_compact_proxy.np = 8;
         memcpy(up_compact_proxy.name, slot->name, sizeof slot->name);
         return &up_compact_proxy;
@@ -251,7 +335,9 @@ UI_SMALL static up_rec_t *up_rec(uint32_t k)
 
 UI_SMALL static int up_valid(const up_rec_t *r)
 {
-    return r->used == UP_USED && r->ver == UP_VER && r->engine < NENGINES && r->np >= 8u && r->np <= UP_PMAX &&
+    return r->used == UP_USED &&
+           (r->ver == UP_VER || (CLIPPER_SYNTH && r->ver == UP_ETHER_FULL_VER && r->engine == ENGI_STRINGS)) &&
+           r->engine < NENGINES && r->np >= 8u && r->np <= UP_PMAX &&
            r->name[0];
 }
 
@@ -262,7 +348,7 @@ UI_SMALL static int up_used(uint32_t k)
 #if CLIPPER_SYNTH
     if (k >= UP_LEGACY_SLOTS) {
         const up_compact_t *slot = up_compact_at(k);
-        return slot->name[0] && (slot->engine == ENGI_STRINGS || slot->engine == ENGI_ETHER_SOLO);
+        return slot->name[0] && (slot->engine == ENGI_STRINGS || slot->engine == ENGI_ETHER_SOLO || slot->engine == UP_COMPACT_FULL_ENGINE);
     }
 #endif
     return up_valid(up_rec(k));
@@ -654,6 +740,23 @@ UI_SMALL static int up_store(uint32_t k, const char *name)
             r.name[i] = b[i];
     }
 #if CLIPPER_SYNTH
+    if (TSEL == &trk[0] && r.engine == ENGI_STRINGS) {
+        up_sound_t sound;
+        up_sound_capture(&sound);
+        if (k >= UP_LEGACY_SLOTS) {
+            up_compact_t compact = {0};
+            memcpy(compact.name, r.name, sizeof compact.name);
+            compact.engine = UP_COMPACT_FULL_ENGINE;
+            memcpy(compact.full, &sound, sizeof sound);
+            return up_compact_put(k, &compact);
+        }
+        r.ver = UP_ETHER_FULL_VER;
+        r.np = 8;
+        memcpy(r.p, &sound, sizeof sound);
+        memset(up_xs, 0, sizeof up_xs);
+        memset(up_xt, 0, sizeof up_xt);
+        return up_put(k, &r);
+    }
     if (k >= UP_LEGACY_SLOTS) {
         up_compact_t compact = {0};
         if (r.engine != ENGI_STRINGS && r.engine != ENGI_ETHER_SOLO)
@@ -701,6 +804,24 @@ UI_SMALL static int up_load_to(track_t *t, uint32_t k)
     if (!up_used(k) || is_drum(t))
         return 1;
     r = up_rec(k);
+#if CLIPPER_SYNTH
+    if (t == &trk[0] && r->ver == UP_ETHER_FULL_VER && r->engine == ENGI_STRINGS) {
+        up_sound_t sound;
+        memcpy(&sound, r->p, sizeof sound);
+        hist_before_load();
+        sound_fade_begin(t);
+        fm1_irq_off();
+        t->eng_req = ENGI_STRINGS;
+        up_sound_restore(&sound);
+        t->preset = 0;
+        panic_req |= 1u;
+        fm1_irq_on();
+        t->user = (uint8_t)(k + 1u);
+        sync_reload = 1;
+        ui.force = 1;
+        return 0;
+    }
+#endif
     up_values(r, v);
     for (i = 0; i < P_COUNT; i++)                       /* (LEN etc. of a kept pattern changed too, and */
         if (param_kept(i) || (keep_arp && i >= P_AMODE && i <= P_AORDER) ||   /* a preset pattern then counted as */

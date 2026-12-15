@@ -190,49 +190,85 @@ static void bus_comp(int32_t *l, int32_t *r, uint32_t n)
 
 #include "ether_eq_coeff.inc"
 
-/* Approach new coefficients in small increments. At flat, bypass the band and clear
- * its transposed states so the next cut or boost starts from silence. */
-static void ether_bus_eq(int32_t *l, int32_t *r, uint32_t n)
+#if CLIPPER_SYNTH
+typedef struct {
+    int64_t z1, z2;
+    int16_t position;
+} ether_part_eq_band_t;
+
+static ether_part_eq_band_t solo_state[2];
+
+static int ether_solo_eq_tail(const track_t *t)
 {
-    static int64_t state[4][2][2];
-    static int16_t position[4];
-    for (uint32_t band = 0; band < NELEM(ether_eq_coeff); band++) {
-        int32_t target = ether_eq_enabled ? clamp(ether_eq_gain[band], -18, 18) * 64 : 0;
-        int32_t now = position[band], diff = target - now;
-        position[band] = (int16_t)(now + clamp(diff, -8, 8));
+    if (t->engine != ENGI_ETHER_SOLO)
+        return 0;
+    for (uint32_t band = 0; band < NELEM(solo_state); band++)
+        if (solo_state[band].position || solo_state[band].z1 || solo_state[band].z2 ||
+            (ether_solo_eq_enabled && ether_solo_eq_gain[band]))
+            return 1;
+    return 0;
+}
+
+static void ether_part_eq(const track_t *t, int32_t *buffer, uint32_t n, uint32_t fresh)
+{
+    static ether_part_eq_band_t strings_state[4];
+    static const uint8_t solo_coeff[] = {1, 3};
+    int solo = t->engine == ENGI_ETHER_SOLO;
+    if (!solo && t->engine != ENGI_STRINGS)
+        return;
+
+    ether_part_eq_band_t *states = solo ? solo_state : strings_state;
+    const int16_t *gains = solo ? ether_solo_eq_gain : ether_eq_gain;
+    uint32_t bands = solo ? NELEM(solo_state) : NELEM(strings_state);
+    int enabled = solo ? ether_solo_eq_enabled : ether_eq_enabled;
+    for (uint32_t band = 0; band < bands; band++) {
+        ether_part_eq_band_t *state = &states[band];
+        int32_t target = enabled ? clamp(gains[band], -18, 18) * 64 : 0;
+        if (fresh) {
+            state->position = solo ? 0 : (int16_t)target;
+            state->z1 = state->z2 = 0;
+        }
+        int32_t now = state->position;
+        state->position = (int16_t)(now + clamp(target - now, -8, 8));
         if (!now) {
-            memset(state[band], 0, sizeof state[band]);
+            state->z1 = state->z2 = 0;
             continue;
         }
+        uint32_t coeff_band = solo ? solo_coeff[band] : band;
         uint32_t index = (uint32_t)(now + 1152) >> 6;
         uint32_t blend = (uint32_t)(now + 1152) & 63u;
-        const int32_t *a = ether_eq_coeff[band][index], *b = ether_eq_coeff[band][index + (blend != 0)];
+        const int32_t *a = ether_eq_coeff[coeff_band][index];
+        const int32_t *b = ether_eq_coeff[coeff_band][index + (blend != 0)];
         int32_t q[5];
         for (uint32_t i = 0; i < 5u; i++)
             q[i] = a[i] + (int32_t)(((int64_t)(b[i] - a[i]) * blend) >> 6);
-        for (uint32_t ch = 0; ch < 2u; ch++) {
-            int32_t *x = ch ? r : l;
-            int64_t z1 = state[band][ch][0], z2 = state[band][ch][1];
-            for (uint32_t i = 0; i < n; i++) {
-                int32_t s = x[i], y = clamp((int32_t)(((int64_t)q[0] * s + z1) >> 28), -16000000, 16000000);
-                z1 = (int64_t)q[1] * s - (int64_t)q[3] * y + z2;
-                z2 = (int64_t)q[2] * s - (int64_t)q[4] * y;
-                x[i] = y;
+        int64_t z1 = state->z1, z2 = state->z2;
+        /* Round Solo's feedback around zero rather than flooring quiet samples. */
+        const int32_t round = solo ? (1 << 27) : 0;
+        const int32_t tail_blocks = solo ? clamp(t->tail, 0, 8) : 8;
+        for (uint32_t i = 0; i < n; i++) {
+            int32_t x = buffer[i];
+            int32_t y = clamp((int32_t)(((int64_t)q[0] * x + z1 + round) >> 28), -16000000, 16000000);
+            z1 = (int64_t)q[1] * x - (int64_t)q[3] * y + z2;
+            z2 = (int64_t)q[2] * x - (int64_t)q[4] * y;
+            if (tail_blocks < 8) {
+                int32_t wet = (tail_blocks << CTL_LOG2) - (int32_t)i;
+                y = x + (int32_t)(((int64_t)(y - x) * wet) >> (CTL_LOG2 + 3));
             }
-            state[band][ch][0] = z1;
-            state[band][ch][1] = z2;
+            buffer[i] = y;
         }
+        state->z1 = z1;
+        state->z2 = z2;
     }
 }
+#endif
 
 static void bus_process(int32_t *l, int32_t *r, uint32_t n)
 {
     if (n > CTL)
         return;
-    if (trk[0].engine == ENGI_STRINGS) {
-        ether_bus_eq(l, r, n);
+    if (trk[0].engine == ENGI_STRINGS)
         return;
-    }
     bus_eq(l, r, n);
     bus_comp(l, r, n);
 }

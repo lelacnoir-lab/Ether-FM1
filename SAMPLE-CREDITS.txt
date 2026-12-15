@@ -1,0 +1,3 @@
+VOX: owstu, Freesound 508357, CC0. https://freesound.org/people/owstu/sounds/508357/
+DIST GUITAR: SpeedY, Freesound 12033, CC0. https://freesound.org/people/SpeedY/sounds/12033/
+Both are adapted from the public previews. GLASS and PAD derive from Clipper, GPL-3.0-only.

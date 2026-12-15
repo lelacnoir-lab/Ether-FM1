@@ -1,4 +1,4 @@
-# ETHER 1.8
+# ETHER 1.9
 
 **String Machine firmware for the M-VAVE FM-1**
 
@@ -6,7 +6,7 @@ ETHER combines a Strings section and a melodic Solo section. Layer them or split
 
 ## Installation et prise en main
 
-Télécharge ETHER 1.8 depuis la [Release v1.8](https://github.com/lelacnoir-lab/Ether-FM1/releases/tag/v1.8). Le paquet cible le FM-1 et son identifiant USB est FM-1_911. Sauvegarde tes sons, conserve ton installateur précédent et branche un seul FM-1 en USB.
+Télécharge ETHER 1.9 depuis la [Release v1.9](https://github.com/lelacnoir-lab/Ether-FM1/releases/tag/v1.9). Le paquet cible le FM-1 et son identifiant USB est FM-1_28401801. Sauvegarde tes sons, conserve ton installateur précédent et branche un seul FM-1 en USB.
 
 Décompresse le ZIP et ouvre **Installer Ether.html** dans Chrome ou Edge. Vérifie le modèle détecté avant de confirmer l’installation. Le FWSC est aussi fourni séparément.
 
@@ -15,11 +15,11 @@ Décompresse le ZIP et ouvre **Installer Ether.html** dans Chrome ou Edge. Véri
 - **EDIT → KEYBOARD SPLIT** active le partage du clavier avec K1, puis K2 fixe la première note de la zone Solo.
 - **ENV** modifie les enveloppes Strings et Solo. **LFO** donne accès à Animate, au trémolo et à la molette MIDI.
 - **FX** règle les effets. Un appui long ouvre FX SEND. **GLO** règle Analog et Spread, et un appui long ouvre les réglages MIDI.
-- **SAVE** conserve les modifications dans USER. Un appui long sur **REC** coupe les notes bloquées.
+- **SAVE** enregistre les réglages de son Strings et Solo dans USER. Les anciens sons restent lisibles et peuvent être resauvegardés au nouveau format. Un appui long sur **REC** coupe les notes bloquées.
 
 ## Essai FM-1
 
-Le créateur a installé ETHER 1.8 sur son FM-1 physique, est revenu à Sillage ou à Skiff et a réinstallé ETHER avec succès.
+Avec le build d’essai 1.8.2, le créateur a validé sur son FM-1 les réglages livrés dans la 1.9. La compilation de publication change le numéro de version.
 
 ## Sources et crédits
 

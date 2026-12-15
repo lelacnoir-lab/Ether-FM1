@@ -749,11 +749,6 @@ static void trk_all_off1(track_t *t)
 #if CLIPPER_SYNTH
 static volatile int16_t syn_morph_req = -1;      /* MIDI CC 20 (seq.c): MORPH, applied by the UI (ui_synth.c) */
 static uint8_t ly_route[128], ly_note[128];           /* per note: bit 0 track 1, bit 1 track 2; track 2's note */
-static uint32_t layer_mode(void)
-{
-    int32_t m = trk[1].p[P_LYMODE];
-    return m >= LY_LAYER && m <= LY_HIGH ? (uint32_t)m : LY_OFF;
-}
 static int ether_split_on(void)
 {
     return trk[0].eng_req == ENGI_STRINGS && trk[1].eng_req == ENGI_ETHER_SOLO &&
@@ -770,8 +765,7 @@ static void trk_note_on(track_t *t, uint32_t note, uint32_t vel)
     if (m == LY_LAYER)
         r = 3;
     else if (m == LY_SPLIT) {
-        int ether = t->eng_req == ENGI_STRINGS && trk[1].eng_req == ENGI_ETHER_SOLO;
-        r = (int32_t)note >= trk[1].p[P_LYSPLIT] - 4 ? 1u : ether ? 3u : 2u;
+        r = (int32_t)note >= trk[1].p[P_LYSPLIT] - 4 ? 1u : 2u;
     } else if (m == LY_HIGH && !ether_split_on() && (int32_t)note >= trk[1].p[P_LYSPLIT] - 4) {
         r = 3;
     }
@@ -779,7 +773,7 @@ static void trk_note_on(track_t *t, uint32_t note, uint32_t vel)
         trk_note_off1(&trk[1], ly_note[note]);
     ly_route[note] = (uint8_t)r;
     if (r & 2u) {
-        ly_note[note] = (uint8_t)clamp((int32_t)note + (trk[1].eng_req == ENGI_ETHER_SOLO ? clamp(trk[1].p[P_LYOCT] - 2, -1, 2) : trk[1].p[P_LYOCT] - 2) * 12, 0, 127);
+        ly_note[note] = (uint8_t)clamp((int32_t)note + (trk[1].eng_req == ENGI_ETHER_SOLO ? clamp(trk[1].p[P_LYOCT] - 2, -2, 2) : trk[1].p[P_LYOCT] - 2) * 12, 0, 127);
         trk_note_on1(&trk[1], ly_note[note], vel);
     }
     if (r & 1u)
@@ -1238,7 +1232,7 @@ static void vs_job(uint32_t arg)                    /* on core 1 */
 static int vs_ok(const engine_t *e)                 /* its render may run on two cores at once, for two voices */
 {
     return e == &ENG_HYBRID || e == &ENG_FMX || e == &ENG_WAVE || e == &ENG_ANALOG || e == &ENG_FM6 || e == &ENG_VPS ||
-           e == &ENG_TERRAIN || e == &ENG_WSEQ || e == &ENG_MACRO || e == &ENG_STRINGS || e == &ENG_TRIO ||
+           e == &ENG_TERRAIN || e == &ENG_WSEQ || e == &ENG_MACRO || e == &ENG_STRINGS || e == &ENG_ETHER_SOLO || e == &ENG_TRIO ||
            e == &ENG_PHASE || e == &ENG_DIGITAL || e == &ENG_LOFI || e == &ENG_ACID || e == &ENG_JUNO || e == &ENG_VECTOR;
 }
 static void vs_finish(track_t *t, const engine_t *e, int32_t *out, uint32_t n)

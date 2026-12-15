@@ -82,7 +82,8 @@ static void ether_get_control(const page_t *pg, uint32_t k, ether_control_t *out
         out->fill = RATIO(desc, *value);
         return;
     }
-    if (!ui.home && pg->graph == GR_ETHER_EQ && pg->id[k] >= X_EQ_100 && pg->id[k] <= X_EQ_8000) {
+    if (!ui.home && ((pg->graph == GR_ETHER_EQ && pg->id[k] >= X_EQ_100 && pg->id[k] <= X_EQ_8000) ||
+                     (pg->graph == GR_ETHER_SOLO_EQ && pg->id[k] >= X_SOLO_EQ_MID && pg->id[k] <= X_SOLO_EQ_HIGH))) {
         int32_t half_db = *value;
         fmt_int(out->value, half_db / 2);
         if (half_db == -1)

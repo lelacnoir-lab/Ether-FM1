@@ -135,9 +135,9 @@ static inline const smp_zone_t *smp_zone(uint32_t zi)
 
 /* voice: ph[0] position (samples), ph[1] fraction Q16, s[0] predictor, s[1] step
  * index, s[2] previous sample, s[3] current sample, s[4] zone, s[5] (UNISON) output samples before it starts */
-static inline int32_t sample_next(const smp_zone_t *z, voice_t *v, int loop)
+static inline int32_t sample_next_from(const uint8_t *data, const smp_zone_t *z, voice_t *v, int loop)
 {
-    uint32_t pos = v->ph[0], b = SMP_DATA[z->off + (pos >> 1)];
+    uint32_t pos = v->ph[0], b = data[z->off + (pos >> 1)];
     uint32_t code = (pos & 1u) ? (b >> 4) : (b & 15u);
     int32_t step = IMA_STEP[(uint32_t)v->s[1] <= 88u ? v->s[1] : 88], vd = step >> 3;
     if (code & 4u)
@@ -156,6 +156,11 @@ static inline int32_t sample_next(const smp_zone_t *z, voice_t *v, int loop)
     }
     v->ph[0] = pos;
     return v->s[0];
+}
+
+static inline int32_t sample_next(const smp_zone_t *z, voice_t *v, int loop)
+{
+    return sample_next_from(SMP_DATA, z, v, loop);
 }
 
 static void sample_note_on(track_t *t, voice_t *v)

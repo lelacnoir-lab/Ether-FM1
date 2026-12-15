@@ -26,7 +26,7 @@ enum { X_LYMODE, X_LYSOUND, X_LYSPLIT, X_LYLEVEL, X_LYOCT, X_LYPAN, X_LYFILT, X_
        X_MIN, X_MOUT,                                  /* 1.0: GLO > MIDI, the instrument's channels (seq.c midi_in_ch) */
        X_MBEND, X_MLOCAL, X_MPROG, X_MCCO,             /* 1.0: the bend range (voice.c midi_bend), LOCAL, PROG, CC OUT */
        X_MBRTH,                                        /* 1.0: EWI (seq.c midi_breath) */
-       X_COUNT = X_EQ_8000 + 1 };
+       X_COUNT = X_SOLO_EQ_ON + 1 };
 static void mseq_fill(struct track *t, uint32_t l, uint32_t f);
 static const char *const N_QFILL[] = {"--", "RAMP+", "RAMP-", "TRI", "SINE", "SQR", "RND", "FLAT", "INVRT", "SHIFT"};
 enum { QF_NONE, QF_UP, QF_DOWN, QF_TRI, QF_SINE, QF_SQR, QF_RND, QF_FLAT, QF_INV, QF_SHIFT, QF_N };
@@ -614,6 +614,18 @@ UI_SMALL static const param_desc_t *syn_desc(uint32_t id, int16_t **valp)
         return &mode;
     }
     case X_SOLO_GLIDE: *valp = &l->p[P_GLIDE]; return &TP[P_GLIDE];
+    case X_SOLO_EQ_MID: case X_SOLO_EQ_HIGH: {
+        static const param_desc_t bands[] = {
+            PD("MID", F_INT, -18, 18, 0), PD("TREBLE", F_INT, -18, 18, 0),
+        };
+        *valp = &ether_solo_eq_gain[id - X_SOLO_EQ_MID];
+        return &bands[id - X_SOLO_EQ_MID];
+    }
+    case X_SOLO_EQ_ON: {
+        static const param_desc_t on = PE("EQ", N_ONOFF, 0);
+        *valp = &ether_solo_eq_enabled;
+        return &on;
+    }
     case X_EQ_100: case X_EQ_1000: case X_EQ_3800: case X_EQ_8000: {
         static const param_desc_t bands[] = {
             PD("BASS", F_INT, -18, 18, 0), PD("MID", F_INT, -18, 18, 0),
@@ -623,9 +635,9 @@ UI_SMALL static const param_desc_t *syn_desc(uint32_t id, int16_t **valp)
         return &bands[id - X_EQ_100];
     }
     case X_SOLO_OCT: {
-        static const char *const modes[] = {"-1", "BASE", "+1", "+2"};
-        static const param_desc_t octaves = PE("OCT SOLO", modes, 1);
-        xv[id] = (int16_t)(clamp(l->p[P_LYOCT], 1, 4) - 1);
+        static const char *const modes[] = {"-2", "-1", "BASE", "+1", "+2"};
+        static const param_desc_t octaves = PE("OCT SOLO", modes, 2);
+        xv[id] = (int16_t)(clamp(l->p[P_LYOCT], 0, 4));
         *valp = &xv[id];
         return &octaves;
     }
@@ -648,6 +660,11 @@ UI_SMALL static const param_desc_t *syn_desc(uint32_t id, int16_t **valp)
         xv[id] = TSEL->p[P_E2] == 0 ? 0 : TSEL->p[P_E1] == 0 ? 2 : 1;
         *valp = &xv[id];
         return &octaves;
+    }
+    case X_SOLO_CHORUS: {
+        static const param_desc_t chorus = PD("SOLO CHORUS", F_PCT, 0, 127, 0);
+        *valp = &l->p[P_CHOR];
+        return &chorus;
     }
     case X_SOLO_REVERB: {
         static const param_desc_t amount = PD("AMOUNT", F_PCT, 0, 127, 0);
@@ -677,9 +694,9 @@ UI_SMALL static const param_desc_t *syn_desc(uint32_t id, int16_t **valp)
     }
     case X_ETHER_SPLIT:
         {
-            static const char *const modes[] = {"ALL", "SPLIT"};
+            static const char *const modes[] = {"LAYER", "SPLIT"};
             static const param_desc_t desc = PE("KEYBOARD", modes, 0);
-            xv[id] = l->p[P_LYMODE] == LY_HIGH;
+            xv[id] = ether_split_on();
             *valp = &xv[id];
             return &desc;
         }
@@ -890,7 +907,7 @@ UI_SMALL static void syn_changed(uint32_t id, int16_t *vp)
         }
         break;
     case X_SOLO_OCT:
-        trk[1].p[P_LYOCT] = *vp + 1;
+        trk[1].p[P_LYOCT] = *vp;
         break;
     case X_ETHER_SUSTAIN:
         trk[1].p[P_SUS] = *vp ? 127 : 0;

@@ -113,7 +113,7 @@ UI_SMALL static void draw_menu(void)
     if (ui.menu == 2) {
         cv_text(9, 6, &FONT_S, FELUCCA_VERSION, RGB(249, 236, 245));
         cv_text(9, 32, &FONT_S, "STRING SYNTHESIZER", RGB(199, 181, 197));
-        cv_text(9, 60, &FONT_S, "CLIPPER / SLOOP / FELUCCA", RGB(199, 181, 197));
+        cv_text(9, 60, &FONT_S, "M-VAVE FM-1 FIRMWARE", RGB(199, 181, 197));
         cv_text(9, 83, &FONT_S, "GPL-3.0", RGB(199, 181, 197));
     } else for (i = MS_FIRST[sec]; i < MS_FIRST[sec + 1u]; i++) {
         static const uint16_t knobs[] = {RGB(255, 85, 167), RGB(217, 147, 192), RGB(165, 160, 233), RGB(125, 203, 209)};

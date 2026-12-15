@@ -2484,7 +2484,7 @@ static void key_down(uint32_t k)
     int32_t physical = 53 + (int32_t)k + 12 * song.octave;
     if (sel == 0u && layer == LY_PLAY && ether_split_on() &&
         physical >= trk[1].p[P_LYSPLIT] - 4) {
-        uint32_t n = (uint32_t)clamp(physical + clamp(trk[1].p[P_LYOCT] - 2, -1, 2) * 12, 0, 127);
+        uint32_t n = (uint32_t)clamp(physical + clamp(trk[1].p[P_LYOCT] - 2, -2, 2) * 12, 0, 127);
         kb_kind[k] = KS_NOTE;
         kb_trk[k] = 1u;
         kb_n[k] = 1u;
@@ -3875,7 +3875,7 @@ static void events_block(uint32_t n)
             uint8_t *solo_note = &midi_sel_on[ch & 15u][d1];
             if (st == 0x90u && d2 && t == &trk[0] && ether_split_on() &&
                 (int32_t)d1 >= trk[1].p[P_LYSPLIT] - 4) {
-                uint32_t n = (uint32_t)clamp((int32_t)d1 + clamp(trk[1].p[P_LYOCT] - 2, -1, 2) * 12, 0, 127);
+                uint32_t n = (uint32_t)clamp((int32_t)d1 + clamp(trk[1].p[P_LYOCT] - 2, -2, 2) * 12, 0, 127);
                 if (*solo_note)
                     input_off(&trk[1], *solo_note - 1u);
                 *solo_note = (uint8_t)(n + 1u);

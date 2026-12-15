@@ -21,6 +21,7 @@
 #include "cpu1.h"           /* the second core's job API (defined in cpu1.c; the host tests have their own) */
 static int16_t ether_fx_send = 100;
 static int16_t ether_eq_gain[4], ether_eq_enabled = 1;
+static int16_t ether_solo_eq_gain[2], ether_solo_eq_enabled;
 #include "engines.c"
 #include "drums.c"
 #include "params.c"

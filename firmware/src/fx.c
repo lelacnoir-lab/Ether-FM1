@@ -465,19 +465,11 @@ static inline int32_t lp_step(int32_t d, int32_t k)   /* (1.0) mulq15(d, k), d p
 {
     return d > 65535 || d < -65535 ? (int32_t)(((int64_t)d * k) >> 15) : mulq15(d, k);
 }
-/* process the three buses for one block; sends in, wet out (stereo). The LFOs (chorus, reverb line)
- * are computed per block and ramped: no sine per sample */
-static void fx_buses(const int32_t *cho_in, const int32_t *dly_in, const int32_t *rev_in, int32_t *wet_l,
-                     int32_t *wet_r, uint32_t n)
+/* Reverb owns its delay lines and writes a private stereo return. */
+static void fx_reverb(const int32_t *rev_in, int32_t *wet_l, int32_t *wet_r, uint32_t n)
 {
-    uint32_t i, k, dl = delay_samples(), dlo;
-    int32_t fb = song.g[G_DFDBK] * 230, col = 2000 + song.g[G_DCOLOR] * 240;
-    int32_t dmix = song.g[G_DMIX] * 258;
-    if (CLIPPER_SYNTH && trk[0].engine == ENGI_STRINGS)
-        fb = clamp(song.g[G_DFDBK], 0, 80) * 230;
+    uint32_t i, k;
     int32_t g = 17000 + song.g[G_RSIZE] * 104, lpk = 32767 - song.g[G_RDAMP] * 200;   /* loop gain (RT60 ~0.4..4 s), damping */
-    int32_t cdepth = song.g[G_CDEPTH] * 6, cdep0;
-    int32_t ca0, ca1, cb0, cb1, ma, mb, dca, dcb;
     int plate = CLIPPER_SYNTH && song.g[G_RTYPE] >= RT_PLATE;   /* Clipper: the plate (1.0: HALL, SHIMMER: its tank)
                                                                  * instead of the room */
     const uint32_t L0 = REV_LINE[0] + REV_MOD + 2u, B1 = L0, B2 = B1 + REV_LINE[1], B3 = B2 + REV_LINE[2];
@@ -512,6 +504,85 @@ static void fx_buses(const int32_t *cho_in, const int32_t *dly_in, const int32_t
         was_shim = shim;
     }
 #endif
+
+    int32_t m0 = osc_sine(fx.rev_ph);
+    fx.rev_ph += LFO_INC[30];
+    int32_t m1 = osc_sine(fx.rev_ph);
+    int32_t ma = (REV_MOD << 8) + ((m0 * REV_MOD) >> 7);
+    int32_t mb = (REV_MOD << 8) + ((m1 * REV_MOD) >> 7);
+#if CLIPPER_SYNTH
+    if (plate) {
+        memset(wet_l, 0, n * sizeof *wet_l);
+        memset(wet_r, 0, n * sizeof *wet_r);
+        plate_run(rev_in, wet_l, wet_r, n, rg0, rg1);
+        return;
+    }
+#else
+    (void)plate;
+#endif
+    for (i = 0; i < n; i++) {
+        int32_t a, o0, o1, o2, o3;
+        a = mulq15(rev_in[i], 13000);
+        {
+            int16_t *c = rev_ap;
+            for (k = 0; k < 2u; k++) {
+                int32_t b = c[fx.ap_i[k]], v = a + (b >> 1);
+                c[fx.ap_i[k]] = (int16_t)clamp(v, -32768, 32767);
+                a = b - (v >> 1);
+                if (++fx.ap_i[k] >= REV_AP[k])
+                    fx.ap_i[k] = 0;
+                c += REV_AP[k];
+            }
+        }
+        {
+            int16_t *c = rev_line;
+            int32_t s0, s1, d0, d1, r = ma + (((mb - ma) * (int32_t)i) >> CTL_LOG2);   /* (between the two: never below 0) */
+            uint32_t ri = fx.line_i[0] + ((uint32_t)r >> 8), rj;
+            if (ri >= L0)                                   /* (the oldest sample is at line_i: reading */
+                ri -= L0;                                   /* past it shortens line 0 by 0..2 REV_MOD) */
+            rj = ri + 1u >= L0 ? 0u : ri + 1u;
+            o0 = c[ri] + (((c[rj] - c[ri]) * (r & 255)) >> 8);
+            o1 = c[B1 + fx.line_i[1]];
+            o2 = c[B2 + fx.line_i[2]];
+            o3 = c[B3 + fx.line_i[3]];
+            s0 = o0 + o1, d0 = o0 - o1, s1 = o2 + o3, d1 = o2 - o3;   /* Hadamard / 2: each feeds all four */
+            /* (1.0) lp_step: the lines at full scale (SIZE and the sends up, DAMP 0) swing the step past 65536, and
+             * x 32767 overflowed 32 bits: the tail burst into a crackle. Within 65536, as before, bit for bit */
+            fx.line_lp[0] += lp_step(((s0 + s1) >> 1) - fx.line_lp[0], lpk);
+            fx.line_lp[1] += lp_step(((d0 + d1) >> 1) - fx.line_lp[1], lpk);
+            fx.line_lp[2] += lp_step(((s0 - s1) >> 1) - fx.line_lp[2], lpk);
+            fx.line_lp[3] += lp_step(((d0 - d1) >> 1) - fx.line_lp[3], lpk);
+            c[fx.line_i[0]] = (int16_t)clamp(mulq15(fx.line_lp[0], g) + a, -32768, 32767);
+            c[B1 + fx.line_i[1]] = (int16_t)clamp(mulq15(fx.line_lp[1], g) - a, -32768, 32767);
+            c[B2 + fx.line_i[2]] = (int16_t)clamp(mulq15(fx.line_lp[2], g) + a, -32768, 32767);
+            c[B3 + fx.line_i[3]] = (int16_t)clamp(mulq15(fx.line_lp[3], g) - a, -32768, 32767);
+            if (++fx.line_i[0] >= L0) fx.line_i[0] = 0;
+            if (++fx.line_i[1] >= REV_LINE[1]) fx.line_i[1] = 0;
+            if (++fx.line_i[2] >= REV_LINE[2]) fx.line_i[2] = 0;
+            if (++fx.line_i[3] >= REV_LINE[3]) fx.line_i[3] = 0;
+        }
+        if (rg0 != 32767 || rg1 != 32767) {             /* (1.0) fading out (a change of type) */
+            int32_t g = rg0 + (((rg1 - rg0) * (int32_t)i) >> CTL_LOG2);
+            o0 = mulq15(o0, g), o1 = mulq15(o1, g), o2 = mulq15(o2, g), o3 = mulq15(o3, g);
+        }
+        wet_l[i] = o0 + o2;
+        wet_r[i] = o1 - o3;
+    }
+}
+
+static void fx_chorus_delay(const int32_t *cho_in, const int32_t *dly_in, int32_t *wet_l,
+                            int32_t *wet_r, uint32_t n)
+{
+    uint32_t i, dl = delay_samples(), dlo;
+    int32_t fb = song.g[G_DFDBK] * 230, col = 2000 + song.g[G_DCOLOR] * 240;
+    int32_t dmix = song.g[G_DMIX] * 258;
+    int ether = CLIPPER_SYNTH && trk[0].engine == ENGI_STRINGS;
+    /* Shorter taps and sweep on ETHER keep the shared chorus close to the dry Strings. */
+    int32_t cbase = (ether ? 210 : 400) << 8;
+    int32_t cdepth = song.g[G_CDEPTH] * (ether ? 1 : 6), cdep0;
+    int32_t ca0, ca1, cb0, cb1, dca, dcb;
+    if (CLIPPER_SYNTH && trk[0].engine == ENGI_STRINGS)
+        fb = clamp(song.g[G_DFDBK], 0, 80) * 230;
     if (!fx.dl_cur)
         fx.dl_cur = dl, fx.dl_x = DL_XF, fx.cdep = cdepth;
     if (dl != fx.dl_cur && fx.dl_x >= DL_XF)            /* (0.9) a new TIME: the fade starts (one at a time) */
@@ -534,18 +605,15 @@ static void fx_buses(const int32_t *cho_in, const int32_t *dly_in, const int32_t
     cdep0 = fx.cdep;                                    /* (0.9) DEPTH glides: ~60 ms over its range */
     fx.cdep += clamp(cdepth - fx.cdep, -10, 10);
     {   /* the chorus' two read points (Q8 samples back) and line 0's extra length, at both ends of the block */
-        int32_t s0 = osc_sine(fx.cho_ph), s1, m0 = osc_sine(fx.rev_ph), m1;
+        int32_t s0 = osc_sine(fx.cho_ph), s1;
         fx.cho_ph += LFO_INC[song.g[G_CRATE] & 127];
-        fx.rev_ph += LFO_INC[30];
         s1 = osc_sine(fx.cho_ph);
-        m1 = osc_sine(fx.rev_ph);
-        ca0 = (400 << 8) + ((s0 + 32768) * cdep0 >> 8), ca1 = (400 << 8) + ((s1 + 32768) * fx.cdep >> 8);
-        cb0 = (400 << 8) + ((32767 - s0) * cdep0 >> 8), cb1 = (400 << 8) + ((32767 - s1) * fx.cdep >> 8);
-        ma = (REV_MOD << 8) + ((m0 * REV_MOD) >> 7), mb = (REV_MOD << 8) + ((m1 * REV_MOD) >> 7);
+        ca0 = cbase + ((s0 + 32768) * cdep0 >> 8), ca1 = cbase + ((s1 + 32768) * fx.cdep >> 8);
+        cb0 = cbase + ((32767 - s0) * cdep0 >> 8), cb1 = cbase + ((32767 - s1) * fx.cdep >> 8);
         dca = (ca1 - ca0) >> CTL_LOG2, dcb = (cb1 - cb0) >> CTL_LOG2;
     }
     for (i = 0; i < n; i++) {
-        int32_t yl, yr, a, o0, o1, o2, o3;
+        int32_t yl, yr;
 #if !CLIPPER_SYNTH
         int32_t x;
 #endif
@@ -610,62 +678,56 @@ static void fx_buses(const int32_t *cho_in, const int32_t *dly_in, const int32_t
         yl += x;
         yr += x;
 #endif
-        /* reverb: two diffusers, then the four lines (Clipper: or the plate, after the loop) */
-        if (plate) {
-            wet_l[i] = yl;
-            wet_r[i] = yr;
-            continue;
-        }
-        a = mulq15(rev_in[i], 13000);
-        {
-            int16_t *c = rev_ap;
-            for (k = 0; k < 2u; k++) {
-                int32_t b = c[fx.ap_i[k]], v = a + (b >> 1);
-                c[fx.ap_i[k]] = (int16_t)clamp(v, -32768, 32767);
-                a = b - (v >> 1);
-                if (++fx.ap_i[k] >= REV_AP[k])
-                    fx.ap_i[k] = 0;
-                c += REV_AP[k];
-            }
-        }
-        {
-            int16_t *c = rev_line;
-            int32_t s0, s1, d0, d1, r = ma + (((mb - ma) * (int32_t)i) >> CTL_LOG2);   /* (between the two: never below 0) */
-            uint32_t ri = fx.line_i[0] + ((uint32_t)r >> 8), rj;
-            if (ri >= L0)                                   /* (the oldest sample is at line_i: reading */
-                ri -= L0;                                   /* past it shortens line 0 by 0..2 REV_MOD) */
-            rj = ri + 1u >= L0 ? 0u : ri + 1u;
-            o0 = c[ri] + (((c[rj] - c[ri]) * (r & 255)) >> 8);
-            o1 = c[B1 + fx.line_i[1]];
-            o2 = c[B2 + fx.line_i[2]];
-            o3 = c[B3 + fx.line_i[3]];
-            s0 = o0 + o1, d0 = o0 - o1, s1 = o2 + o3, d1 = o2 - o3;   /* Hadamard / 2: each feeds all four */
-            /* (1.0) lp_step: the lines at full scale (SIZE and the sends up, DAMP 0) swing the step past 65536, and
-             * x 32767 overflowed 32 bits: the tail burst into a crackle. Within 65536, as before, bit for bit */
-            fx.line_lp[0] += lp_step(((s0 + s1) >> 1) - fx.line_lp[0], lpk);
-            fx.line_lp[1] += lp_step(((d0 + d1) >> 1) - fx.line_lp[1], lpk);
-            fx.line_lp[2] += lp_step(((s0 - s1) >> 1) - fx.line_lp[2], lpk);
-            fx.line_lp[3] += lp_step(((d0 - d1) >> 1) - fx.line_lp[3], lpk);
-            c[fx.line_i[0]] = (int16_t)clamp(mulq15(fx.line_lp[0], g) + a, -32768, 32767);
-            c[B1 + fx.line_i[1]] = (int16_t)clamp(mulq15(fx.line_lp[1], g) - a, -32768, 32767);
-            c[B2 + fx.line_i[2]] = (int16_t)clamp(mulq15(fx.line_lp[2], g) + a, -32768, 32767);
-            c[B3 + fx.line_i[3]] = (int16_t)clamp(mulq15(fx.line_lp[3], g) - a, -32768, 32767);
-            if (++fx.line_i[0] >= L0) fx.line_i[0] = 0;
-            if (++fx.line_i[1] >= REV_LINE[1]) fx.line_i[1] = 0;
-            if (++fx.line_i[2] >= REV_LINE[2]) fx.line_i[2] = 0;
-            if (++fx.line_i[3] >= REV_LINE[3]) fx.line_i[3] = 0;
-        }
-        if (rg0 != 32767 || rg1 != 32767) {             /* (1.0) fading out (a change of type) */
-            int32_t g = rg0 + (((rg1 - rg0) * (int32_t)i) >> CTL_LOG2);
-            o0 = mulq15(o0, g), o1 = mulq15(o1, g), o2 = mulq15(o2, g), o3 = mulq15(o3, g);
-        }
-        wet_l[i] = yl + o0 + o2;
-        wet_r[i] = yr + o1 - o3;
+        wet_l[i] = yl;
+        wet_r[i] = yr;
     }
+}
+
+static const int32_t *fx_reverb_input;
+static int32_t fx_reverb_left[CTL], fx_reverb_right[CTL];
+static int32_t fx_reverb_last_l, fx_reverb_last_r;
+
+static void fx_reverb_job(uint32_t n)
+{
+    fx_reverb(fx_reverb_input, fx_reverb_left, fx_reverb_right, n);
+}
+
+static void fx_buses(const int32_t *cho_in, const int32_t *dly_in, const int32_t *rev_in,
+                     int32_t *wet_l, int32_t *wet_r, uint32_t n)
+{
+    uint32_t i;
+    if (!n || n > CTL)
+        return;
+    fx_reverb_input = rev_in;
+    int handed = cpu1_units != 0 && cpu1_on() && cpu1_run(fx_reverb_job, n);
+    fx_chorus_delay(cho_in, dly_in, wet_l, wet_r, n);
+    if (!handed) {
+        fx_reverb_job(n);
+    } else if (cpu1_wait() < 0) {
+        /* The worker may have advanced the tank partially. Discard its return and
+         * reset that state instead of advancing the same input a second time. */
+        memset(rev_line, 0, sizeof rev_line);
+        memset(rev_ap, 0, sizeof rev_ap);
+        memset(fx.ap_i, 0, sizeof fx.ap_i);
+        memset(fx.line_i, 0, sizeof fx.line_i);
+        memset(fx.line_lp, 0, sizeof fx.line_lp);
 #if CLIPPER_SYNTH
-    if (plate)
-        plate_run(rev_in, wet_l, wet_r, n, rg0, rg1);
+        pl.ready = 0;
+        memset(ps_buf, 0, sizeof ps_buf);
+        memset(&ps, 0, sizeof ps);
 #endif
+        for (i = 0; i < n; i++) {
+            int32_t remaining = (int32_t)(n - 1u - i);
+            fx_reverb_left[i] = (fx_reverb_last_l * remaining) >> CTL_LOG2;
+            fx_reverb_right[i] = (fx_reverb_last_r * remaining) >> CTL_LOG2;
+        }
+    }
+    fx_reverb_last_l = fx_reverb_left[n - 1u];
+    fx_reverb_last_r = fx_reverb_right[n - 1u];
+    for (i = 0; i < n; i++) {
+        wet_l[i] += fx_reverb_left[i];
+        wet_r[i] += fx_reverb_right[i];
+    }
 }
 
 /* one block of the whole mix (shared with tests/hostsim.c): events -> each part
@@ -1074,6 +1136,12 @@ static int32_t jc_mode(const track_t *t, int32_t *wet, int32_t *width, int32_t *
     const int16_t *p = t->p;
     int32_t m = t->engine == ENGI_JUNO ? clamp(p[P_E7], 0, 3) : 0;
     *wet = 32768, *width = 127, *tone = 100, *hiss = 0;
+    if (t->engine == ENGI_ETHER_SOLO) {
+        /* K2 mixes the short stereo taps into this part, before the shared sends. */
+        *wet = (clamp(p[P_CHOR], 0, 127) * 84 * ether_fx_send) / 100;
+        *width = 112;
+        return *wet ? 1 : 0;
+    }
     if (!m && p[P_ITYPE] >= IT_JUNO1 && p[P_ITYPE] <= IT_JUNO12) {
         m = p[P_ITYPE] - IT_JUNO1 + 1;
         *wet = ins_mixq(p[P_IMIX]);
@@ -1238,6 +1306,11 @@ static void part_duck(track_t *t, int32_t *b, int32_t *b2, uint32_t n, int32_t f
 }
 #endif
 
+#if CLIPPER_SYNTH
+static void ether_part_eq(const track_t *t, int32_t *buffer, uint32_t n, uint32_t fresh);
+static int ether_solo_eq_tail(const track_t *t);
+#endif
+
 /* one synth part into the dry mix and the sends; a part with no voice sounding costs
  * the LFO tick and a cleared buffer only (after the DIST tail has run out) */
 static void mix_part1(track_t *t, uint32_t n)
@@ -1261,10 +1334,11 @@ static void mix_part1(track_t *t, uint32_t n)
     t->dk_free = (uint8_t)(fresh || t->dk_phase == 2u);
     if (t->dk_phase == 2u)
         part_apply(t, fmw);
-    /* Let the insert and flanger decay for up to 46 ms after the last voice. */
+    /* Keep feeding zeros through a live Solo EQ until its filter tail has decayed. */
+    int solo_eq_tail = ether_solo_eq_tail(t);
     if (track_render(t, b, n))
-        t->tail = t->p[P_ITYPE] || (t->engine == ENGI_STRINGS && t->p[P_DLY]) ? 64 : 16, t->ins_xt = 0;
-    else if ((!t->tail || !(t->p[P_DIST] | t->p[P_ITYPE] | jc[(uint32_t)(t - trk) % NPART].w |
+        t->tail = solo_eq_tail ? 96 : t->p[P_ITYPE] || (t->engine == ENGI_STRINGS && t->p[P_DLY]) ? 64 : 16, t->ins_xt = 0;
+    else if ((!t->tail || !(solo_eq_tail | t->p[P_DIST] | t->p[P_ITYPE] | jc[(uint32_t)(t - trk) % NPART].w |
              (t->engine == ENGI_STRINGS ? t->p[P_DLY] : 0)) || !--t->tail) &&
              !slicer_busy(t) &&
              !(t->ins_run && t->ins_res > 16u && t->ins_xt < 255u && ++t->ins_xt)) {   /* (the INSERT's DC blocker
@@ -1323,6 +1397,8 @@ static void mix_part1(track_t *t, uint32_t n)
         }
         if (t->engine == ENGI_STRINGS)
             d = 0;
+        if (t->engine == ENGI_ETHER_SOLO)
+            c = 0;  /* Solo chorus is an insert, not a shared chorus send. */
         if (t->engine == ENGI_STRINGS || t->engine == ENGI_ETHER_SOLO) {
             c = c * ether_fx_send / 100;
             d = d * ether_fx_send / 100;
@@ -1391,6 +1467,7 @@ static void mix_part1(track_t *t, uint32_t n)
         } else {
             t->sd_g = 0;
         }
+        ether_part_eq(t, b, n, fresh);
         const int32_t *side = juno_chorus(t, b, n) ? jc_side : 0;   /* (0.8) the JUNO chorus: stereo */
         if (part_side_on) {                             /* (1.0) + SPREAD's */
             if (side)
