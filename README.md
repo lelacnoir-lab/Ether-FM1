@@ -4,7 +4,7 @@
 
 <img src="docs/ether-hub.jpg" alt="Logo ETHER avec une nappe fuchsia sur fond noir" width="360">
 
-[▶ Ether](docs/Ether.mp4)
+[Ether](https://github.com/lelacnoir-lab/Ether-FM1/raw/refs/heads/main/docs/Ether.mp4) — téléchargement vidéo MP4
 
 ETHER combines a Strings section and a melodic Solo section. Layer them or split the keyboard, with chords on the left and Solo on the right. It offers 14 shared voices, 128 factory presets and 128 user slots.
 
